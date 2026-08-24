@@ -1,37 +1,57 @@
-
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
-	"net"
 	"os"
-	"strconv"
 	"strings"
-	"time"
 )
 
+type ioc struct {
+	Type  string
+	Value string
+	Tags  string
+}
+
+var iocDB = []ioc{
+	{"hash", "e3b0c44298fc1c149afbf4c8996fb924", "known-malware"},
+	{"hash", "d41d8cd98f00b204e9800998ecf8427e", "empty-file-test"},
+	{"ip", "10.0.0.1", "internal"},
+	{"domain", "malware-test.example", "suspicious"},
+}
+
 func main() {
-	host := "127.0.0.1"
-	ports := []int{22, 80, 443, 8080}
-	if len(os.Args) > 1 {
-		host = os.Args[1]
+	if len(os.Args) < 2 {
+		fmt.Println("usage: threat-intelligence <file|ip|domain> [value]")
+		os.Exit(1)
 	}
+	query := os.Args[1]
+	value := ""
 	if len(os.Args) > 2 {
-		ports = ports[:0]
-		for _, q := range strings.Split(os.Args[2], ",") {
-			if n, err := strconv.Atoi(q); err == nil {
-				ports = append(ports, n)
-			}
+		value = os.Args[2]
+	}
+	if query == "file" {
+		data, err := os.ReadFile(value)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		h := sha256.Sum256(data)
+		value = hex.EncodeToString(h[:])
+		query = "hash"
+	}
+	matches := 0
+	for _, i := range iocDB {
+		if i.Type == query && strings.EqualFold(i.Value, value) {
+			fmt.Printf("MATCH: %s %s [%s]\n", i.Type, i.Value, i.Tags)
+			matches++
 		}
 	}
-	for _, p := range ports {
-		addr := fmt.Sprintf("%s:%d", host, p)
-		c, err := net.DialTimeout("tcp", addr, 2*time.Second)
-		if err != nil {
-			fmt.Printf("%-24s closed\n", addr)
-			continue
-		}
-		fmt.Printf("%-24s open\n", addr)
-		c.Close()
+	if matches == 0 {
+		fmt.Printf("no matches for %s:%s\n", query, value)
+	} else {
+		fmt.Printf("\n%d IOC match(es)\n", matches)
+		os.Exit(1)
 	}
 }
